@@ -40,7 +40,7 @@ async function checkout(db,user,data) {
     const {minimum,lead_days}=items[0], date=data.dates?.[supplier];
     requireValue(items.reduce((sum,i)=>sum+i.quantity*i.price,0)>=minimum,'Не набрана минимальная сумма заказа');
     requireValue(typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date),'Выберите дату доставки');
-    const {rows:[time]}=await db.query("SELECT $1::date BETWEEN (now() AT TIME ZONE 'Europe/Kaliningrad')::date+$2::int AND (now() AT TIME ZONE 'Europe/Kaliningrad')::date+60 AND extract(isodow from $1::date)::int=ANY($3::int[]) AS valid",[date,lead_days,items[0].delivery_days]);
+    const {rows:[time]}=await db.query("SELECT $1::date BETWEEN (now() AT TIME ZONE 'Europe/Moscow')::date+$2::int AND (now() AT TIME ZONE 'Europe/Moscow')::date+60 AND extract(isodow from $1::date)::int=ANY($3::int[]) AS valid",[date,lead_days,items[0].delivery_days]);
     requireValue(time.valid,'Дата доставки недоступна');
     const {rows:[order]}=await db.query('INSERT INTO orders(checkout,buyer,supplier,address,delivery,note) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',[data.key,user.company,supplier,address,date,note]);
     for (const item of items) {
@@ -62,7 +62,7 @@ export async function handle(req,pool) {
     if (req.method==='GET' && path==='market') {
       const companies=(await db.query("SELECT id,name,kind,active,minimum,lead_days,description,delivery_days,state,CASE WHEN $1='platform' THEN registration END AS registration FROM companies WHERE (kind='supplier' AND active) OR $1='platform' ORDER BY id",[user?.role||'guest'])).rows;
       const products=(await db.query('SELECT * FROM products WHERE approved OR $1=\'platform\' OR submitted_by=$2 ORDER BY id',[user?.role||'guest',user?.company||null])).rows;
-      const offers=(await db.query('SELECT o.id,o.product,o.supplier,CASE WHEN $1 THEN COALESCE(mp.price,o.price) END AS price,stock,pack FROM offers o JOIN products p ON o.product=p.id JOIN companies c ON c.id=o.supplier LEFT JOIN market_prices mp ON mp.offer=o.id AND mp.buyer=$2 WHERE (p.approved AND c.active) OR o.supplier=$2 ORDER BY price,o.id',[!!user,user?.company??null])).rows;
+      const offers=(await db.query('SELECT o.id,o.product,o.supplier,CASE WHEN $1 THEN COALESCE(mp.price,o.price) END AS price,CASE WHEN $1 THEN o.price END AS base_price,stock,pack FROM offers o JOIN products p ON o.product=p.id JOIN companies c ON c.id=o.supplier LEFT JOIN market_prices mp ON mp.offer=o.id AND mp.buyer=$2 WHERE (p.approved AND c.active) OR o.supplier=$2 ORDER BY price,o.id',[!!user,user?.company??null])).rows;
       const orders=user?(await db.query(`SELECT o.*,to_char(delivery,'YYYY-MM-DD') AS delivery,
         (SELECT json_agg(i ORDER BY offer) FROM order_items i WHERE i.order_id=o.id) AS items,
         (SELECT json_agg(e ORDER BY created) FROM order_events e WHERE e.order_id=o.id) AS events,

@@ -67,14 +67,22 @@ small { color: var(--muted); font-size: 12px; font-weight: 650; }
 .filters label { display: inline-flex; align-items: center; gap: 6px; }
 .filters input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--pine); }
 .filters .ant-select { min-width: 155px; }
+.filters .ant-input-number { width: 132px; }
 .filters > span:last-child { margin-left: auto; color: var(--muted); }
 
 .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .card, .supplier, article { background: var(--surface); border: 1px solid var(--line); border-radius: 5px; color: var(--ink); text-align: left; }
 .card { padding: 0; }
 .card:hover, .supplier:hover { border-color: #4a6853; }
-.info { display: flex; flex-direction: column; padding: 15px 17px 0; min-height: 152px; }
+.info { display: flex; flex-direction: column; padding: 15px 17px 0; min-height: 156px; }
+.card-cat { display: flex; align-items: center; gap: 8px; }
+.card-badge { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; font-size: 15px; flex-shrink: 0; }
 .info small { color: var(--muted); }
+.loading-box { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 16px; color: var(--muted); }
+.old-price { color: var(--muted); font-weight: 400; font-size: 12px; margin: 0 6px; }
+.cartrow-warn { background: #fff4f2; padding: 9px 6px; border-radius: 4px; }
+.ant-modal-content { background: var(--surface) !important; }
+.ant-modal-mask { background: rgba(18, 36, 30, 0.52) !important; }
 .info h3 { margin: 6px 0; overflow-wrap: anywhere; }
 .info strong { color: var(--ember); font-size: 14px; margin: 3px 0 9px; }
 .info footer { display: flex; justify-content: space-between; align-items: center; margin-top: auto; padding: 9px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
@@ -97,10 +105,12 @@ form .ant-input { max-width: 340px; }
 @media (max-width: 1000px) {
   .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   header { flex-wrap: wrap; gap: 8px 18px; }
-  nav { order: 3; width: 100%; overflow: auto; }
+  nav { order: 3; width: 100%; overflow: auto; scrollbar-width: none; padding-bottom: 2px; }
 }
 @media (max-width: 660px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  nav { gap: 12px; }
+  nav button { font-size: 14px; }
   main, .bottom { padding: 16px 4vw; }
   .hero { grid-template-columns: 1fr; min-height: auto; margin-bottom: 24px; }
   .hero-copy { padding: 24px; }

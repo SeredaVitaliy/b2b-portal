@@ -35,6 +35,35 @@ export async function manageWorkflow(db, user, path, data, {requireValue,number,
     requireValue(inserted.rowCount,'Категория уже существует',409);
     return true;
   }
+  if (path === 'category-move') {
+    requireValue(user.role==='platform','Требуется роль менеджера',403);
+    const id=number(data.id);
+    const parent=data.parent?number(data.parent):null;
+    requireValue(id!==parent,'Нельзя перенести категорию в саму себя',409);
+    const {rows:cats}=await db.query('SELECT id,parent FROM categories');
+    const byId=new Map(cats.map(c=>[c.id,c.parent]));
+    requireValue(byId.has(id),'Категория не найдена',404);
+    if (parent!==null) {
+      requireValue(byId.has(parent),'Целевая категория не найдена',404);
+      let cur=parent;
+      while (cur!==null) {
+        requireValue(cur!==id,'Нельзя перенести категорию в своего потомка',409);
+        cur=byId.get(cur)??null;
+      }
+    }
+    await db.query('UPDATE categories SET parent=$1 WHERE id=$2',[parent,id]);
+    return true;
+  }
+  if (path === 'category-delete') {
+    requireValue(user.role==='platform','Требуется роль менеджера',403);
+    const id=number(data.id);
+    const child=await db.query('SELECT 1 FROM categories WHERE parent=$1 LIMIT 1',[id]);
+    requireValue(!child.rowCount,'Сначала удалите или перенесите подкатегории',409);
+    const prod=await db.query('SELECT 1 FROM products WHERE category=$1 LIMIT 1',[id]);
+    requireValue(!prod.rowCount,'Нельзя удалить категорию с товарами',409);
+    await db.query('DELETE FROM categories WHERE id=$1',[id]);
+    return true;
+  }
   if (path === 'offers-batch') {
     requireValue(supplier,'Требуется роль поставщика',403);
     requireValue(Array.isArray(data.rows) && data.rows.length > 0 && data.rows.length <= 1000,'Проверьте список предложений');

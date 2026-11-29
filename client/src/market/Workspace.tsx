@@ -1,6 +1,8 @@
 import {useState} from 'react';
-import {Button,Input,InputNumber,Select,Upload,Alert,Table,Space,Modal} from 'antd';
+import {Button,Input,InputNumber,Select,Upload,Alert,Table,Space,Modal,Tag} from 'antd';
 import Papa from 'papaparse';
+import * as XLSX from 'xlsx';
+import {z} from 'zod';
 import type {Market, Offer} from './types';
 import {money,weekdays} from './types';
 import {Categories} from './Operations';
@@ -8,6 +10,13 @@ import {Categories} from './Operations';
 type Act = (path:string,data:unknown,done?:()=>void)=>Promise<void>;
 type Edit = {id:number; price:number; stock:number};
 type WorkspaceProps = {d:Market; act:Act; busy:boolean};
+type PreviewRow = {rowNum:number; id:number; name:string; price:number; stock:number; error?:string};
+
+const csvRowSchema = z.object({
+  id: z.coerce.number().int().positive(),
+  price: z.coerce.number().int().min(1).max(1000000),
+  stock: z.coerce.number().int().min(0).max(1000000),
+});
 
 function downloadCsv(rows:Edit[]) {
   const url = URL.createObjectURL(new Blob(['\ufeff',Papa.unparse(rows,{columns:['id','price','stock']})],{type:'text/csv;charset=utf-8'}));
@@ -18,47 +27,151 @@ function downloadCsv(rows:Edit[]) {
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
+function downloadXlsx(rows:Array<{id:number; name:string; price:number; stock:number}>) {
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Ассортимент');
+  XLSX.writeFile(wb, 'ассортимент.xlsx');
+}
+
 function Assortment({offers,productName,act,busy}:{offers:Offer[]; productName:(offer:Offer)=>string; act:Act; busy:boolean}) {
   const [filter,setFilter] = useState('');
   const [edits,setEdits] = useState<Record<number,Edit>>({});
+  const [selectedIds,setSelectedIds] = useState<number[]>([]);
+  const [lastClickedId,setLastClickedId] = useState<number|null>(null);
+  const [massMode,setMassMode] = useState<'pct'|'price'|'stock'>('pct');
+  const [massValue,setMassValue] = useState<number>(10);
   const [importError,setImportError] = useState('');
+  const [preview,setPreview] = useState<PreviewRow[]|null>(null);
   const visibleOffers = offers.filter(offer=>productName(offer).toLowerCase().includes(filter.trim().toLowerCase()));
   const currentRow = (offer:Offer):Edit => edits[offer.id] ?? {id:offer.id,price:offer.price!,stock:offer.stock};
   const updates = Object.values(edits);
 
+  function applyMassEdit() {
+    const targets = selectedIds.length
+      ? visibleOffers.filter(o=>selectedIds.includes(o.id))
+      : visibleOffers;
+    if (!targets.length) return;
+    setEdits(previous=>{
+      const next = {...previous};
+      for (const offer of targets) {
+        const cur = next[offer.id] ?? {id:offer.id,price:offer.price!,stock:offer.stock};
+        if (massMode === 'pct') {
+          const updatedPrice = Math.max(1, Math.min(1000000, Math.round(cur.price * (1 + massValue / 100))));
+          next[offer.id] = {...cur, price: updatedPrice};
+        } else if (massMode === 'price') {
+          next[offer.id] = {...cur, price: Math.max(1, Math.min(1000000, Math.round(massValue)))};
+        } else {
+          next[offer.id] = {...cur, stock: Math.max(0, Math.min(1000000, Math.round(massValue)))};
+        }
+      }
+      return next;
+    });
+  }
+
   async function importCsv(file:File) {
     setImportError('');
+    setPreview(null);
     const csv=Papa.parse<Record<string,string>>(await file.text(),{header:true,skipEmptyLines:'greedy'});
     if (csv.errors.length || !['id','price','stock'].every(name=>csv.meta.fields?.includes(name)) || !csv.data.length) {
       setImportError('У CSV должны быть колонки id, price и stock. Возьмите их из выгрузки.');
       return;
     }
-    const ownIds = new Set(offers.map(offer=>offer.id));
-    const incoming:Record<number,Edit> = {};
+    const ownMap = new Map(offers.map(offer=>[offer.id, offer]));
+    const seen = new Set<number>();
+    const rows:PreviewRow[] = [];
     for (const [index,line] of csv.data.entries()) {
-      const row = {id:Number(line.id),price:Number(line.price),stock:Number(line.stock)};
-      const valid = [line.id,line.price,line.stock].every(value=>/^\d+$/.test(value?.trim())) &&
-        [row.id,row.price,row.stock].every(value=>Number.isSafeInteger(value)&&value<=1000000) &&
-        ownIds.has(row.id) && row.price>0 && !incoming[row.id];
-      if (!valid) {
-        setImportError('Строка '+(index+2)+': проверьте идентификатор, цену и остаток. Повторы не допускаются.');
-        return;
+      const parsed = csvRowSchema.safeParse({id:line.id?.trim(), price:line.price?.trim(), stock:line.stock?.trim()});
+      const rawId = Number(line.id);
+      const offer = ownMap.get(rawId);
+      let error:string|undefined;
+      if (!parsed.success) {
+        error = 'Некорректные числа (id > 0, цена ≥ 1, остаток ≥ 0)';
+      } else if (!offer) {
+        error = 'Предложение не принадлежит компании';
+      } else if (seen.has(parsed.data.id)) {
+        error = 'Дубликат id в файле';
       }
-      incoming[row.id] = row;
+      if (parsed.success && !error) seen.add(parsed.data.id);
+      rows.push({
+        rowNum: index + 2,
+        id: parsed.success ? parsed.data.id : (Number.isFinite(rawId) ? rawId : 0),
+        name: offer ? productName(offer) : '—',
+        price: parsed.success ? parsed.data.price : 0,
+        stock: parsed.success ? parsed.data.stock : 0,
+        error,
+      });
     }
-    setEdits(previous=>({...previous,...incoming}));
+    const hasErrors = rows.some(r=>r.error);
+    if (!hasErrors) {
+      const incoming = Object.fromEntries(rows.map(r=>[r.id, {id:r.id,price:r.price,stock:r.stock}]));
+      setEdits(previous=>({...previous,...incoming}));
+      return;
+    }
+    setPreview(rows);
   }
 
   return <>
     <div className="heading"><h2>Ассортимент</h2><Input aria-label="Поиск в ассортименте" placeholder="Найти в ассортименте" value={filter} onChange={event=>setFilter(event.target.value)}/></div>
     <div className="filters">
       <Button onClick={()=>downloadCsv(visibleOffers.map(currentRow))}>Экспорт CSV</Button>
+      <Button onClick={()=>downloadXlsx(visibleOffers.map(o=>({...currentRow(o),name:productName(o)})))}>Экспорт Excel</Button>
       <Upload accept=".csv,text/csv" showUploadList={false} beforeUpload={file=>{void importCsv(file);return false;}}><Button>Импорт CSV</Button></Upload>
-      <Button type="primary" loading={busy} disabled={!updates.length} onClick={()=>void act('offers-batch',{rows:updates},()=>setEdits({}))}>Сохранить изменения{updates.length ? ' · '+updates.length : ''}</Button>
+      <Button type="primary" loading={busy} disabled={!updates.length} onClick={()=>void act('offers-batch',{rows:updates},()=>{setEdits({});setSelectedIds([]);})}>Сохранить изменения{updates.length ? ' · '+updates.length : ''}</Button>
     </div>
+    <article className="filters" style={{padding:'10px 14px'}}>
+      <span>Массовое редактирование ({selectedIds.length ? 'выбрано: '+selectedIds.length : 'все отфильтрованные: '+visibleOffers.length}):</span>
+      <Select aria-label="Режим массового редактирования" value={massMode} onChange={setMassMode} options={[
+        {value:'pct',label:'Изменить цену на %'},
+        {value:'price',label:'Установить цену, ₽'},
+        {value:'stock',label:'Установить остаток, уп.'},
+      ]}/>
+      <InputNumber aria-label="Значение массового редактирования" min={massMode==='pct'?-90:massMode==='price'?1:0} max={1000000} value={massValue} onChange={v=>setMassValue(v??0)}/>
+      <Button onClick={applyMassEdit} disabled={!visibleOffers.length}>Применить</Button>
+      {Boolean(updates.length) && <Button onClick={()=>setEdits({})}>Сбросить правки</Button>}
+    </article>
     {importError&&<Alert type="error" message={importError}/>}
-    <Table rowKey="id" dataSource={visibleOffers} pagination={{pageSize:12}} scroll={{x:520}} columns={[
-      {title:'Товар',render:(_,offer)=>productName(offer)},
+    {preview&&<article>
+      <div className="row">
+        <strong>Предпросмотр импорта: валидных {preview.filter(r=>!r.error).length}, с ошибками {preview.filter(r=>r.error).length}</strong>
+        <Space>
+          <Button onClick={()=>setPreview(null)}>Закрыть</Button>
+          <Button type="primary" disabled={!preview.some(r=>!r.error)} onClick={()=>{
+            const valid=Object.fromEntries(preview.filter(r=>!r.error).map(r=>[r.id,{id:r.id,price:r.price,stock:r.stock}]));
+            setEdits(previous=>({...previous,...valid}));
+            setPreview(null);
+          }}>Загрузить валидные</Button>
+        </Space>
+      </div>
+      <Table size="small" rowKey="rowNum" dataSource={preview} pagination={{pageSize:6}} columns={[
+        {title:'Стр.',dataIndex:'rowNum',width:60},
+        {title:'ID',dataIndex:'id',width:70},
+        {title:'Товар',dataIndex:'name'},
+        {title:'Цена',dataIndex:'price',width:80},
+        {title:'Остаток',dataIndex:'stock',width:80},
+        {title:'Статус',render:(_,r)=>r.error?<Tag color="error">{r.error}</Tag>:<Tag color="green">OK</Tag>},
+      ]}/>
+    </article>}
+    <Table rowKey="id" dataSource={visibleOffers} pagination={{pageSize:12}} scroll={{x:560}}
+      rowSelection={{
+        selectedRowKeys: selectedIds,
+        onChange: keys => setSelectedIds(keys as number[]),
+        onSelect: (record, selected, _rows, nativeEvent) => {
+          const ev = nativeEvent as unknown as MouseEvent;
+          if (ev?.shiftKey && lastClickedId !== null) {
+            const ids = visibleOffers.map(o=>o.id);
+            const a = ids.indexOf(lastClickedId);
+            const b = ids.indexOf(record.id);
+            if (a !== -1 && b !== -1) {
+              const slice = ids.slice(Math.min(a,b), Math.max(a,b)+1);
+              setSelectedIds(prev=>selected ? [...new Set([...prev,...slice])] : prev.filter(id=>!slice.includes(id)));
+            }
+          }
+          setLastClickedId(record.id);
+        },
+      }}
+      columns={[
+      {title:'Товар',render:(_,offer)=><span>{productName(offer)}{edits[offer.id]&&<Tag color="blue" style={{marginLeft:8}}>изменено</Tag>}</span>},
       {title:'Цена за упаковку, ₽',render:(_,offer)=><InputNumber aria-label="Цена" min={1} max={1000000} precision={0} value={currentRow(offer).price} onChange={price=>price!==null&&setEdits(previous=>({...previous,[offer.id]:{...currentRow(offer),price}}))}/>},
       {title:'Остаток, уп.',render:(_,offer)=><InputNumber aria-label="Остаток" min={0} max={1000000} precision={0} value={currentRow(offer).stock} onChange={stock=>stock!==null&&setEdits(previous=>({...previous,[offer.id]:{...currentRow(offer),stock}}))}/>},
     ]}/>
@@ -104,6 +217,8 @@ export function Workspace({d,act,busy}:WorkspaceProps) {
   const [price,setPrice] = useState(100);
   const [stock,setStock] = useState(20);
   const platform = d.user?.role==='platform';
+  const [historyFilter,setHistoryFilter] = useState('');
+  const filteredHistory = d.history.filter(row=>row.name.toLowerCase().includes(historyFilter.trim().toLowerCase()));
   const [moderation,setModeration] = useState<{id:number;decision:'reject'|'link'}>();
   const [reason,setReason] = useState('');
   const [target,setTarget] = useState<number>();
@@ -156,12 +271,12 @@ export function Workspace({d,act,busy}:WorkspaceProps) {
       </form>
       {drafts.map(product=><p key={product.id}>{product.name} · {product.rejection||'На проверке'}</p>)}
       <Assortment {...{offers,productName,act,busy}}/>
-      <h2>История ассортимента</h2>
-      <Table rowKey="id" dataSource={d.history} pagination={{pageSize:8}} scroll={{x:570}} columns={[
+      <div className="heading"><h2>История ассортимента</h2><Input aria-label="Поиск в истории" placeholder="Фильтр по товару" value={historyFilter} onChange={e=>setHistoryFilter(e.target.value)}/></div>
+      <Table rowKey="id" dataSource={filteredHistory} pagination={{pageSize:8}} scroll={{x:570}} columns={[
         {title:'Товар',dataIndex:'name'},
         {title:'Цена',render:(_,row)=>money(row.price_before)+' → '+money(row.price_after)},
         {title:'Остаток',render:(_,row)=>row.stock_before+' → '+row.stock_after},
-        {title:'Время',render:(_,row)=>new Date(row.created).toLocaleString('ru-RU',{timeZone:'Europe/Kaliningrad'})},
+        {title:'Время',render:(_,row)=>new Date(row.created).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})},
       ]}/>
       {d.user?.role==='supplier_admin'&&<SupplierSettings {...{d,act,busy,offers,productName}}/>}
     </>}

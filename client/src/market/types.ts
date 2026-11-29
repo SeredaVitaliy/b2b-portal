@@ -1,6 +1,6 @@
 export interface Company {id:number; name:string; kind:string; minimum:number; lead_days:number; active:boolean; description:string; delivery_days:number[]; state:string; registration:string|null}
 export interface Product {id:number; name:string; category:number; unit:string; approved:boolean; rejection?:string|null}
-export interface Offer {id:number; supplier:number; product:number; price:number|null; stock:number; pack:number}
+export interface Offer {id:number; supplier:number; product:number; price:number|null; base_price?:number|null; stock:number; pack:number}
 export interface Item {offer:number; name:string; price:number; quantity:number}
 export interface Category {id:number;name:string;parent:number|null}
 export interface Order {comments:{id:number;author:string;message:string}[]; id:number; buyer:number; supplier:number; status:string; delivery:string; address:string; note:string; items:Item[]; events:{status:string;created:string}[]}

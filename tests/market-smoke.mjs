@@ -25,7 +25,7 @@ export async function verifyMarket(base,request=fetch) {
   }
   assert.equal(selected.length,2);
   const key=randomUUID(),delivery=new Date(Date.now()+14*86400000).toISOString().slice(0,10);
-  const order={key,address:'Калининград, тестовый адрес',note:'Проверка '+key,dates:Object.fromEntries(selected.map(o=>[o.supplier,delivery])),lines:selected};
+  const order={key,address:'ул. Центральная, 12, тестовый адрес',note:'Проверка '+key,dates:Object.fromEntries(selected.map(o=>[o.supplier,delivery])),lines:selected};
   await call('checkout',order);
   try {
     await call('checkout',order);

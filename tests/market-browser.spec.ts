@@ -154,7 +154,7 @@ test('заявка одобряется менеджером, а витрина 
 
   await page.getByRole('textbox',{name:'Название категории'}).fill('Овощное сырьё '+randomUUID());
   await page.getByRole('button',{name:'Создать категорию'}).click();
-  await expect(page.getByRole('listitem').filter({hasText:'Овощное сырьё'})).toHaveCount(1);
+  await expect(page.getByRole('treeitem').filter({hasText:'Овощное сырьё'})).toHaveCount(1);
   await page.getByRole('button',{name:'Поставщики',exact:true}).click();
   await expect(page.getByRole('heading',{name:company,exact:true})).toBeVisible();
 });

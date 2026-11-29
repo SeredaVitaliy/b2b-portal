@@ -1,6 +1,8 @@
 import {useState} from 'react';
-import {Button,Input,Modal,Select,Space} from 'antd';
-import type {Category,Market,Order} from './types';
+import {Button,Input,Modal,Popconfirm,Select,Space,Tree} from 'antd';
+import type {DataNode} from 'antd/es/tree';
+import {DeleteOutlined} from '@ant-design/icons';
+import type {Market,Order} from './types';
 
 type Act = (path:string,data:unknown,onSuccess?:()=>void)=>Promise<void>;
 type Controls = {act:Act;busy:boolean};
@@ -25,14 +27,30 @@ export function Enrollment({open,onClose,act,busy}:Controls & {open:boolean;onCl
 export function Categories({market,act,busy}:Controls & {market:Market}) {
   const [name,setName]=useState('');
   const [parent,setParent]=useState<number>();
-  function tree(category:Category|null):React.ReactNode {
-    const children=market.categories.filter(item=>item.parent===(category?.id??null));
-    if(!children.length)return null;
-    return <ul>{children.map(item=><li key={item.id}>{item.name}{tree(item)}</li>)}</ul>;
+  function buildNodes(parentId:number|null):DataNode[] {
+    return market.categories.filter(item=>item.parent===parentId).map(item=>({
+      key: item.id,
+      title: <span style={{display:'inline-flex',alignItems:'center',gap:8}}>
+        <span>{item.name}</span>
+        <Popconfirm title="Удалить категорию?" okText="Удалить" cancelText="Нет" onConfirm={()=>void act('category-delete',{id:item.id})}>
+          <Button size="small" type="text" danger aria-label={'Удалить категорию '+item.name} icon={<DeleteOutlined/>} onClick={e=>e.stopPropagation()}/>
+        </Popconfirm>
+      </span>,
+      children: buildNodes(item.id),
+    }));
   }
+  const treeData = buildNodes(null);
   return <>
     <h2>Категории</h2>
-    {tree(null)}
+    <p><small>Перетаскивайте категории мышью для изменения иерархии.</small></p>
+    {Boolean(treeData.length)&&<Tree draggable blockNode defaultExpandAll treeData={treeData}
+      onDrop={info=>{
+        const dragId = Number(info.dragNode.key);
+        const dropId = Number(info.node.key);
+        const newParent = info.dropToGap ? (market.categories.find(c=>c.id===dropId)?.parent??null) : dropId;
+        if (dragId !== newParent) void act('category-move',{id:dragId,parent:newParent});
+      }}
+    />}
     <form className="filters" onSubmit={event=>{event.preventDefault();void act('category',{name,parent},()=>{setName('');setParent(undefined);});}}>
       <Input required aria-label="Название категории" placeholder="Название категории" maxLength={80} value={name} onChange={event=>setName(event.target.value)}/>
       <Select allowClear aria-label="Родительская категория" placeholder="Верхний уровень" value={parent} onChange={setParent} options={market.categories.map(item=>({label:item.name,value:item.id}))}/>
